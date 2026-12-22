@@ -104,19 +104,37 @@ def load_imagery_items(project_dir: Path) -> list[dict[str, Any]]:
     wayback_dir = project_dir / "data" / "wayback_raw"
     manual_dir = project_dir / "data" / "manual_gep"
 
+    # Load verified satellite capture dates from metadata.json if present
+    meta_by_file: dict[str, dict[str, Any]] = {}
+    meta_path = wayback_dir / "metadata.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            for rec in meta.get("selected_releases", []):
+                if rec.get("file"):
+                    meta_by_file[rec["file"]] = rec
+        except Exception as exc:
+            logger.warning("读取 metadata.json 失败: %s", exc)
+
     items: list[dict[str, Any]] = []
     for source_tag, folder in [("wayback", wayback_dir), ("manual_gep", manual_dir)]:
         if not folder.exists():
             continue
         for p in sorted(folder.glob("*.png")) + sorted(folder.glob("*.jpg")) + sorted(folder.glob("*.jpeg")):
             sort_key, short_label = parse_date_key(p.stem)
+            full_label = f"{p.stem} ({'GEP' if source_tag == 'manual_gep' else 'Wayback'})"
+            rec = meta_by_file.get(p.name)
+            if rec and rec.get("capture_short"):
+                sort_key = rec.get("capture_sort", sort_key)
+                short_label = rec["capture_short"]
+                full_label = rec.get("capture_label", short_label)
             items.append(
                 {
                     "path": p,
                     "stem": p.stem,
                     "sort_key": sort_key,
                     "short_label": short_label,
-                    "full_label": p.stem,
+                    "full_label": full_label,
                     "source": source_tag,
                 }
             )
@@ -339,8 +357,8 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
     for it in items:
         layers.append(
             {
-                "id": it["full_label"],
-                "label": f"{it['full_label']} ({'GEP' if it['source'] == 'manual_gep' else 'Wayback'})",
+                "id": it["stem"],
+                "label": it["full_label"],
                 "short": it["short_label"],
                 "src": image_to_data_uri(it["image"], max_width=max_w, quality=quality),
             }

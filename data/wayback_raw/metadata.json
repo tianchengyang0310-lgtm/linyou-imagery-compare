@@ -88,7 +88,15 @@
       "height": 2267,
       "total_tiles": 120,
       "failed_tiles": 0,
-      "signature_md5": "a982e561cda3c51db32f721933a6883e"
+      "signature_md5": "a982e561cda3c51db32f721933a6883e",
+      "capture_sort": "2008-01-15",
+      "capture_short": "2008-01",
+      "capture_label": "2008-01-15 (SPOT 5, 2.5m)",
+      "sensor": "SPOT 5",
+      "source_res_m": "2.5",
+      "all_strip_dates": [
+        "2008-01-15"
+      ]
     },
     {
       "date": "2017-02-27",
@@ -99,7 +107,20 @@
       "height": 2267,
       "total_tiles": 120,
       "failed_tiles": 0,
-      "signature_md5": "182b939e7274ed51e65db8bd89e93147"
+      "signature_md5": "182b939e7274ed51e65db8bd89e93147",
+      "capture_sort": "2011-03-09",
+      "capture_short": "2008–2014",
+      "capture_label": "2008–2014 镶嵌 (QB02/GE01/WV02)",
+      "sensor": "QB02 / GE01 / WV02",
+      "source_res_m": "0.46–0.6",
+      "all_strip_dates": [
+        "2008-01-01",
+        "2008-07-07",
+        "2010-11-16",
+        "2011-03-09",
+        "2014-03-08",
+        "2014-03-24"
+      ]
     },
     {
       "date": "2020-09-02",
@@ -110,18 +131,15 @@
       "height": 2267,
       "total_tiles": 120,
       "failed_tiles": 0,
-      "signature_md5": "bf0e9bcca4d723b24f6589861d08e2d6"
-    },
-    {
-      "date": "2021-05-19",
-      "release_id": "15423",
-      "title": "World Imagery (Wayback 2021-05-19)",
-      "file": "2021-05-19.png",
-      "width": 2913,
-      "height": 2267,
-      "total_tiles": 120,
-      "failed_tiles": 0,
-      "signature_md5": "1a93e2a48c02f72d551967c1b0b61c60"
+      "signature_md5": "bf0e9bcca4d723b24f6589861d08e2d6",
+      "capture_sort": "2019-03-20",
+      "capture_short": "2019-03",
+      "capture_label": "2019-03-20 (WorldView-3, 0.31m)",
+      "sensor": "WorldView-3",
+      "source_res_m": "0.31",
+      "all_strip_dates": [
+        "2019-03-20"
+      ]
     },
     {
       "date": "2023-06-29",
@@ -132,29 +150,16 @@
       "height": 2267,
       "total_tiles": 120,
       "failed_tiles": 0,
-      "signature_md5": "7994ef6d29565c9e024217228579b1be"
-    },
-    {
-      "date": "2024-06-06",
-      "release_id": "12428",
-      "title": "World Imagery (Wayback 2024-06-06)",
-      "file": "2024-06-06.png",
-      "width": 2913,
-      "height": 2267,
-      "total_tiles": 120,
-      "failed_tiles": 0,
-      "signature_md5": "520d017b96ae224ffd8efd4b92f6794a"
-    },
-    {
-      "date": "2025-04-24",
-      "release_id": "27982",
-      "title": "World Imagery (Wayback 2025-04-24)",
-      "file": "2025-04-24.png",
-      "width": 2913,
-      "height": 2267,
-      "total_tiles": 120,
-      "failed_tiles": 0,
-      "signature_md5": "6c66e1f7c426686cfe2765c8749f4c61"
+      "signature_md5": "7994ef6d29565c9e024217228579b1be",
+      "capture_sort": "2021-11-09",
+      "capture_short": "2021-11",
+      "capture_label": "2021-11-09 (WorldView-2, 0.5m)",
+      "sensor": "WorldView-2 (+局部WV03)",
+      "source_res_m": "0.5",
+      "all_strip_dates": [
+        "2021-11-09",
+        "2019-03-20"
+      ]
     },
     {
       "date": "2026-05-28",
@@ -165,7 +170,18 @@
       "height": 2267,
       "total_tiles": 120,
       "failed_tiles": 0,
-      "signature_md5": "3a374b8d50e7b1ecbf0695492a80c768"
+      "signature_md5": "3a374b8d50e7b1ecbf0695492a80c768",
+      "capture_sort": "2025-07-01",
+      "capture_short": "2025-05–09",
+      "capture_label": "2025-05–09 (Legion, 0.34m)",
+      "sensor": "Maxar Legion LG02/LG04 (+中心WV02)",
+      "source_res_m": "0.34",
+      "all_strip_dates": [
+        "2025-05-04",
+        "2025-06-05",
+        "2025-09-06",
+        "2021-11-09"
+      ]
     }
   ]
 }
