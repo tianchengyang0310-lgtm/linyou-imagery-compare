@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import io
 import json
@@ -330,7 +331,7 @@ def image_to_data_uri(img: Image.Image, max_width: int = 2000, quality: int = 88
 
 
 def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], out_path: Path) -> None:
-    logger.info("正在生成单文件交互式卷帘对比网页...")
+    logger.info("正在生成单文件交互式卷帘对比网页（桌面端 + 移动端适配）...")
     max_w = int(cfg["outputs"].get("slider_max_width", 2000))
     quality = int(cfg["outputs"].get("slider_jpeg_quality", 88))
 
@@ -354,46 +355,85 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <title>{title} — 交互式卷帘对比</title>
 <style>
   :root {{
     --bg: #0b1120;
     --panel: #111827;
+    --panel-elev: #1e293b;
     --border: #1f2937;
     --text: #f8fafc;
     --muted: #94a3b8;
     --accent: #38bdf8;
   }}
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }}
   html, body {{
-    width: 100%; height: 100%; overflow: hidden;
+    width: 100%; height: 100%; height: 100dvh; overflow: hidden;
+    overscroll-behavior: none;
     background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   }}
-  .app {{ display: flex; flex-direction: column; width: 100%; height: 100%; }}
+  .app {{
+    display: flex; flex-direction: column;
+    width: 100%; height: 100%; height: 100dvh;
+  }}
+
+  /* Header */
   header {{
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 10px 18px;
+    gap: 10px 14px; padding: 10px 16px;
     background: var(--panel); border-bottom: 1px solid var(--border);
-    z-index: 20;
+    z-index: 20; flex-shrink: 0;
   }}
-  .title-box h1 {{ font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }}
-  .title-box p {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
-  .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }}
-  .ctrl-group {{ display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }}
+  .title-box {{ min-width: 0; }}
+  .title-box h1 {{
+    font-size: 16px; font-weight: 700; letter-spacing: 0.2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .title-box p {{
+    font-size: 12px; color: var(--muted); margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+
+  /* Date & action controls */
+  .controls {{
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }}
+  .date-pair {{
+    display: flex; align-items: center; gap: 6px;
+  }}
+  .select-wrap {{
+    position: relative; display: flex; align-items: center;
+  }}
+  .select-tag {{
+    position: absolute; left: 9px; font-size: 11px; font-weight: 700;
+    color: var(--accent); pointer-events: none;
+  }}
   select, button {{
-    background: #1e293b; color: var(--text); border: 1px solid #334155;
-    border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+    background: var(--panel-elev); color: var(--text); border: 1px solid #334155;
+    border-radius: 8px; font-size: 13px; cursor: pointer;
     outline: none; transition: border-color 0.15s, background 0.15s;
+    font-family: inherit;
   }}
-  select:hover, button:hover {{ border-color: var(--accent); background: #26354d; }}
-  .zoom-badge {{
-    min-width: 52px; text-align: center; font-variant-numeric: tabular-nums;
-    font-size: 12px; color: var(--accent); font-weight: 600;
+  select {{
+    padding: 7px 26px 7px 26px; appearance: none; -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 8px center;
   }}
+  button {{
+    padding: 7px 11px; display: inline-flex; align-items: center; justify-content: center;
+    gap: 4px; white-space: nowrap;
+  }}
+  select:hover, button:hover {{ border-color: var(--accent); background-color: #26354d; }}
+  button:active {{ transform: scale(0.97); }}
+  .swap-btn {{ padding: 7px 10px; font-size: 14px; font-weight: 600; }}
+
+  /* Stage */
   .stage-wrap {{
-    position: relative; flex: 1; overflow: hidden; user-select: none;
+    position: relative; flex: 1; min-height: 0; overflow: hidden;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none;
     background: radial-gradient(circle at center, #111827 0%, #070b14 100%);
     cursor: grab;
   }}
@@ -408,40 +448,110 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
   }}
   .img-layer img {{
     display: block; width: 100%; height: 100%; object-fit: contain;
+    -webkit-user-drag: none; user-drag: none;
   }}
-  #leftLayer {{ clip-path: inset(0 50% 0 0); }}
+  #leftLayer {{
+    clip-path: inset(0 50% 0 0);
+    -webkit-clip-path: inset(0 50% 0 0);
+    will-change: clip-path;
+  }}
+
+  /* GPU-accelerated divider */
   .divider {{
-    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
-    background: rgba(255, 255, 255, 0.92);
+    position: absolute; top: 0; bottom: 0; left: 0; width: 2px;
+    background: rgba(255, 255, 255, 0.94);
     box-shadow: 0 0 10px rgba(0, 0, 0, 0.75);
-    z-index: 10; cursor: ew-resize;
+    z-index: 10; will-change: transform;
+    touch-action: none; pointer-events: none;
   }}
   .divider-hit {{
-    position: absolute; top: 0; bottom: 0; left: -14px; width: 30px;
-    cursor: ew-resize;
+    position: absolute; top: 0; bottom: 0; left: -28px; width: 58px;
+    cursor: ew-resize; touch-action: none; pointer-events: auto;
   }}
   .handle {{
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    width: 40px; height: 40px; border-radius: 50%;
-    background: rgba(15, 23, 42, 0.88); border: 2px solid #ffffff;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+    width: 44px; height: 44px; border-radius: 50%;
+    background: rgba(15, 23, 42, 0.9); border: 2px solid #ffffff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
     display: flex; align-items: center; justify-content: center;
-    color: #fff; font-size: 16px; font-weight: 700; pointer-events: none;
+    color: #fff; pointer-events: none;
+    transition: transform 0.12s ease, background 0.12s ease;
   }}
+  .divider.dragging .handle {{
+    transform: translate(-50%, -50%) scale(1.1);
+    background: rgba(14, 116, 144, 0.95);
+  }}
+
+  /* Floating corner badges */
   .corner-badge {{
-    position: absolute; top: 14px; z-index: 12;
-    padding: 6px 12px; border-radius: 8px;
-    background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    font-size: 14px; font-weight: 700; letter-spacing: 0.4px; pointer-events: none;
+    position: absolute; top: 12px; z-index: 12;
+    padding: 5px 11px; border-radius: 8px;
+    background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    font-size: 13px; font-weight: 700; letter-spacing: 0.3px; pointer-events: none;
   }}
-  #badgeLeft {{ left: 16px; }}
-  #badgeRight {{ right: 16px; }}
+  #badgeLeft {{ left: 12px; }}
+  #badgeRight {{ right: 12px; }}
+
+  /* Floating zoom pill (bottom-right) */
+  .zoom-dock {{
+    position: absolute; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    z-index: 14; display: flex; align-items: center; gap: 4px;
+    padding: 4px; border-radius: 10px;
+    background: rgba(15, 23, 42, 0.84); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  }}
+  .zoom-dock button {{
+    background: transparent; border: none; border-radius: 7px;
+    min-width: 32px; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600;
+  }}
+  .zoom-dock button:hover {{ background: rgba(255, 255, 255, 0.12); }}
+  .zoom-badge {{
+    min-width: 44px; text-align: center; font-variant-numeric: tabular-nums;
+    font-size: 12px; color: var(--accent); font-weight: 600;
+  }}
+
+  /* Bottom hint */
   .hint {{
-    position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
-    padding: 5px 14px; border-radius: 999px;
+    position: absolute; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: 50%;
+    transform: translateX(-50%);
+    padding: 5px 12px; border-radius: 999px;
     background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255, 255, 255, 0.14);
-    color: var(--muted); font-size: 12px; pointer-events: none; z-index: 12;
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+    pointer-events: none; z-index: 12;
+    transition: opacity 0.4s ease;
+  }}
+  .hint.hidden {{ opacity: 0; }}
+
+  /* Mobile compact responsive layout */
+  @media (max-width: 768px) {{
+    header {{
+      padding: 8px 10px; gap: 6px;
+      flex-direction: column; align-items: stretch;
+    }}
+    .title-box h1 {{ font-size: 14px; text-align: center; }}
+    .title-box p {{ display: none; }}
+    .controls {{ width: 100%; justify-content: center; }}
+    .date-pair {{ width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; }}
+    .select-wrap {{ width: 100%; }}
+    select {{ width: 100%; font-size: 13px; padding: 6px 22px 6px 24px; }}
+    .swap-btn {{ padding: 6px 10px; font-size: 13px; }}
+    .corner-badge {{ top: 8px; padding: 4px 8px; font-size: 12px; border-radius: 6px; }}
+    #badgeLeft {{ left: 8px; }}
+    #badgeRight {{ right: 8px; }}
+    .handle {{ width: 42px; height: 42px; }}
+    .zoom-dock {{
+      right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      padding: 3px; gap: 2px;
+    }}
+    .zoom-dock button {{ min-width: 30px; height: 30px; padding: 0 6px; font-size: 13px; }}
+    .zoom-badge {{ min-width: 40px; font-size: 11px; }}
+    .hint {{
+      left: 10px; transform: none;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      font-size: 11px; padding: 4px 10px;
+    }}
   }}
 </style>
 </head>
@@ -453,34 +563,47 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
       <p>{subtitle}</p>
     </div>
     <div class="controls">
-      <div class="ctrl-group">
-        <label for="leftSelect">左侧年份</label>
-        <select id="leftSelect"></select>
+      <div class="date-pair">
+        <div class="select-wrap">
+          <span class="select-tag">左</span>
+          <select id="leftSelect" aria-label="左侧年份"></select>
+        </div>
+        <button id="swapBtn" class="swap-btn" title="交换左右年份" aria-label="交换左右年份">⇄</button>
+        <div class="select-wrap">
+          <span class="select-tag">右</span>
+          <select id="rightSelect" aria-label="右侧年份"></select>
+        </div>
       </div>
-      <div class="ctrl-group">
-        <label for="rightSelect">右侧年份</label>
-        <select id="rightSelect"></select>
-      </div>
-      <button id="swapBtn" title="交换左右年份">⇄ 交换</button>
-      <button id="zoomOutBtn" title="缩小">－</button>
-      <span class="zoom-badge" id="zoomLabel">100%</span>
-      <button id="zoomInBtn" title="放大">＋</button>
-      <button id="resetBtn" title="重置视图">重置视图</button>
     </div>
   </header>
 
   <div class="stage-wrap" id="stage">
     <div class="viewport" id="viewport">
-      <div class="img-layer" id="rightLayer"><img id="rightImg" alt="Right imagery" /></div>
-      <div class="img-layer" id="leftLayer"><img id="leftImg" alt="Left imagery" /></div>
+      <div class="img-layer" id="rightLayer"><img id="rightImg" alt="Right imagery" draggable="false" /></div>
+      <div class="img-layer" id="leftLayer"><img id="leftImg" alt="Left imagery" draggable="false" /></div>
     </div>
+
     <div class="divider" id="divider">
       <div class="divider-hit" id="dividerHit"></div>
-      <div class="handle">◂▸</div>
+      <div class="handle" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="8 7 3 12 8 17"></polyline>
+          <polyline points="16 7 21 12 16 17"></polyline>
+        </svg>
+      </div>
     </div>
+
     <div class="corner-badge" id="badgeLeft"></div>
     <div class="corner-badge" id="badgeRight"></div>
-    <div class="hint">拖动中线卷帘对比 · 鼠标滚轮缩放 · 按住画面拖动平移</div>
+
+    <div class="zoom-dock">
+      <button id="zoomOutBtn" title="缩小" aria-label="缩小">－</button>
+      <span class="zoom-badge" id="zoomLabel">100%</span>
+      <button id="zoomInBtn" title="放大" aria-label="放大">＋</button>
+      <button id="resetBtn" title="重置视图" aria-label="重置视图">重置</button>
+    </div>
+
+    <div class="hint" id="hint"></div>
   </div>
 </div>
 
@@ -499,22 +622,48 @@ const viewport = document.getElementById('viewport');
 const divider = document.getElementById('divider');
 const dividerHit = document.getElementById('dividerHit');
 const zoomLabel = document.getElementById('zoomLabel');
+const hint = document.getElementById('hint');
 
-let splitRatio = 0.5; // 0..1 relative to stage width
+const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+hint.textContent = isTouch ? '拖动中线对比 · 双指缩放/平移' : '拖动中线对比 · 滚轮缩放 · 拖动平移';
+
+let splitRatio = 0.5;
 let scale = 1.0;
 let tx = 0;
 let ty = 0;
-let draggingDivider = false;
-let panning = false;
-let panStartX = 0;
-let panStartY = 0;
 
-LAYERS.forEach((layer, idx) => {{
-  leftSelect.add(new Option(layer.label, idx));
-  rightSelect.add(new Option(layer.label, idx));
-}});
-leftSelect.value = 0;
-rightSelect.value = LAYERS.length - 1;
+let stageRect = stage.getBoundingClientRect();
+let rafId = null;
+let hintDismissed = false;
+
+let dividerPointerId = null;
+const activePointers = new Map();
+let panLastX = 0;
+let panLastY = 0;
+let pinchLastDist = 0;
+let pinchLastMidX = 0;
+let pinchLastMidY = 0;
+
+function dismissHint() {{
+  if (hintDismissed) return;
+  hintDismissed = true;
+  hint.classList.add('hidden');
+}}
+
+function populateSelects() {{
+  const compact = window.innerWidth <= 768;
+  const prevL = leftSelect.value || '0';
+  const prevR = rightSelect.value || String(LAYERS.length - 1);
+  leftSelect.innerHTML = '';
+  rightSelect.innerHTML = '';
+  LAYERS.forEach((layer, idx) => {{
+    const text = compact ? layer.short : layer.label;
+    leftSelect.add(new Option(text, idx));
+    rightSelect.add(new Option(text, idx));
+  }});
+  leftSelect.value = prevL;
+  rightSelect.value = prevR;
+}}
 
 function updateImages() {{
   const l = LAYERS[Number(leftSelect.value)];
@@ -525,18 +674,40 @@ function updateImages() {{
   badgeRight.textContent = '右：' + r.short;
 }}
 
-function applyTransform() {{
-  viewport.style.transform = `translate(${{tx}}px, ${{ty}}px) scale(${{scale}})`;
+function renderNow() {{
+  rafId = null;
+  const w = stageRect.width || 1;
+  const splitX = splitRatio * w;
+
+  viewport.style.transform = `translate3d(${{tx}}px, ${{ty}}px, 0) scale(${{scale}})`;
+  divider.style.transform = `translate3d(${{splitX}}px, 0, 0)`;
+
+  const localX = (splitX - tx) / scale;
+  const clipRightPct = Math.max(0, Math.min(100, (1 - localX / w) * 100));
+  const clipVal = `inset(0 ${{clipRightPct.toFixed(3)}}% 0 0)`;
+  leftLayer.style.clipPath = clipVal;
+  leftLayer.style.webkitClipPath = clipVal;
+
   zoomLabel.textContent = Math.round(scale * 100) + '%';
+}}
 
-  // Convert screen split X into viewport-local percentage for clip-path
-  const rect = stage.getBoundingClientRect();
-  const splitScreenX = splitRatio * rect.width;
-  divider.style.left = (splitRatio * 100) + '%';
+function scheduleRender() {{
+  if (rafId === null) {{
+    rafId = requestAnimationFrame(renderNow);
+  }}
+}}
 
-  const localX = (splitScreenX - tx) / scale;
-  const clipRightPct = Math.max(0, Math.min(100, (1 - localX / rect.width) * 100));
-  leftLayer.style.clipPath = `inset(0 ${{clipRightPct}}% 0 0)`;
+function clampPan() {{
+  if (scale <= 1.001) {{
+    scale = 1.0; tx = 0; ty = 0;
+    return;
+  }}
+  const w = stageRect.width;
+  const h = stageRect.height;
+  const minTx = w - w * scale;
+  const minTy = h - h * scale;
+  tx = Math.min(0, Math.max(minTx, tx));
+  ty = Math.min(0, Math.max(minTy, ty));
 }}
 
 function resetView() {{
@@ -544,22 +715,20 @@ function resetView() {{
   tx = 0;
   ty = 0;
   splitRatio = 0.5;
-  applyTransform();
+  stageRect = stage.getBoundingClientRect();
+  scheduleRender();
 }}
 
 function zoomAt(factor, clientX, clientY) {{
-  const rect = stage.getBoundingClientRect();
-  const mx = clientX - rect.left;
-  const my = clientY - rect.top;
+  const mx = clientX - stageRect.left;
+  const my = clientY - stageRect.top;
   const newScale = Math.max(1.0, Math.min(12.0, scale * factor));
   const actualFactor = newScale / scale;
   tx = mx - (mx - tx) * actualFactor;
   ty = my - (my - ty) * actualFactor;
   scale = newScale;
-  if (scale <= 1.001) {{
-    scale = 1.0; tx = 0; ty = 0;
-  }}
-  applyTransform();
+  clampPan();
+  scheduleRender();
 }}
 
 leftSelect.addEventListener('change', updateImages);
@@ -571,57 +740,128 @@ document.getElementById('swapBtn').addEventListener('click', () => {{
   updateImages();
 }});
 document.getElementById('zoomInBtn').addEventListener('click', () => {{
-  const rect = stage.getBoundingClientRect();
-  zoomAt(1.35, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  stageRect = stage.getBoundingClientRect();
+  zoomAt(1.35, stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2);
 }});
 document.getElementById('zoomOutBtn').addEventListener('click', () => {{
-  const rect = stage.getBoundingClientRect();
-  zoomAt(1 / 1.35, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  stageRect = stage.getBoundingClientRect();
+  zoomAt(1 / 1.35, stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2);
 }});
 document.getElementById('resetBtn').addEventListener('click', resetView);
 
+// Smooth GPU-driven divider drag (mouse + touch)
 dividerHit.addEventListener('pointerdown', (e) => {{
-  draggingDivider = true;
+  e.preventDefault();
   e.stopPropagation();
+  dismissHint();
+  stageRect = stage.getBoundingClientRect();
+  dividerPointerId = e.pointerId;
+  divider.classList.add('dragging');
   dividerHit.setPointerCapture(e.pointerId);
+  splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - stageRect.left) / stageRect.width));
+  scheduleRender();
 }});
 dividerHit.addEventListener('pointermove', (e) => {{
-  if (!draggingDivider) return;
-  const rect = stage.getBoundingClientRect();
-  splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
-  applyTransform();
+  if (e.pointerId !== dividerPointerId) return;
+  e.preventDefault();
+  splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - stageRect.left) / stageRect.width));
+  scheduleRender();
 }});
-dividerHit.addEventListener('pointerup', () => {{ draggingDivider = false; }});
+function endDividerDrag(e) {{
+  if (e.pointerId !== dividerPointerId) return;
+  dividerPointerId = null;
+  divider.classList.remove('dragging');
+}}
+dividerHit.addEventListener('pointerup', endDividerDrag);
+dividerHit.addEventListener('pointercancel', endDividerDrag);
 
+// Stage pan & two-finger pinch zoom
 stage.addEventListener('pointerdown', (e) => {{
-  if (draggingDivider) return;
-  panning = true;
-  panStartX = e.clientX - tx;
-  panStartY = e.clientY - ty;
-  stage.classList.add('panning');
+  if (dividerPointerId !== null) return;
+  if (e.target.closest('.zoom-dock')) return;
+  e.preventDefault();
+  dismissHint();
+  stageRect = stage.getBoundingClientRect();
+  activePointers.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
   stage.setPointerCapture(e.pointerId);
+
+  if (activePointers.size === 1) {{
+    panLastX = e.clientX;
+    panLastY = e.clientY;
+    if (scale > 1.01) stage.classList.add('panning');
+  }} else if (activePointers.size === 2) {{
+    stage.classList.remove('panning');
+    const pts = Array.from(activePointers.values());
+    pinchLastDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    pinchLastMidX = (pts[0].x + pts[1].x) / 2;
+    pinchLastMidY = (pts[0].y + pts[1].y) / 2;
+  }}
 }});
+
 stage.addEventListener('pointermove', (e) => {{
-  if (!panning) return;
-  tx = e.clientX - panStartX;
-  ty = e.clientY - panStartY;
-  applyTransform();
+  if (!activePointers.has(e.pointerId)) return;
+  e.preventDefault();
+  activePointers.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
+
+  if (activePointers.size === 1) {{
+    if (scale > 1.01) {{
+      tx += e.clientX - panLastX;
+      ty += e.clientY - panLastY;
+      clampPan();
+      scheduleRender();
+    }}
+    panLastX = e.clientX;
+    panLastY = e.clientY;
+  }} else if (activePointers.size === 2) {{
+    const pts = Array.from(activePointers.values());
+    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+
+    tx += midX - pinchLastMidX;
+    ty += midY - pinchLastMidY;
+    zoomAt(dist / pinchLastDist, midX, midY);
+
+    pinchLastDist = dist;
+    pinchLastMidX = midX;
+    pinchLastMidY = midY;
+  }}
 }});
-stage.addEventListener('pointerup', () => {{
-  panning = false;
-  stage.classList.remove('panning');
-}});
+
+function endStagePointer(e) {{
+  activePointers.delete(e.pointerId);
+  if (activePointers.size === 1) {{
+    const remaining = Array.from(activePointers.values())[0];
+    panLastX = remaining.x;
+    panLastY = remaining.y;
+  }} else if (activePointers.size === 0) {{
+    stage.classList.remove('panning');
+  }}
+}}
+stage.addEventListener('pointerup', endStagePointer);
+stage.addEventListener('pointercancel', endStagePointer);
 
 stage.addEventListener('wheel', (e) => {{
   e.preventDefault();
+  dismissHint();
+  stageRect = stage.getBoundingClientRect();
   const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
   zoomAt(factor, e.clientX, e.clientY);
 }}, {{ passive: false }});
 
-window.addEventListener('resize', applyTransform);
+let resizeTimer = null;
+window.addEventListener('resize', () => {{
+  stageRect = stage.getBoundingClientRect();
+  clampPan();
+  scheduleRender();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(populateSelects, 150);
+}});
 
+populateSelects();
 updateImages();
-applyTransform();
+stageRect = stage.getBoundingClientRect();
+renderNow();
 </script>
 </body>
 </html>
@@ -788,11 +1028,20 @@ def build_timelapse(items: list[dict[str, Any]], cfg: dict[str, Any], mp4_path: 
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="生成多期遥感影像对比成品")
+    parser.add_argument("--slider-only", action="store_true", help="仅重新生成交互式卷帘网页 compare_slider.html")
+    args = parser.parse_args()
+
     project_dir = Path(__file__).resolve().parent.parent
     cfg = json.loads((project_dir / "config.json").read_text(encoding="utf-8"))
     items = load_imagery_items(project_dir)
 
     out_dir = project_dir / "outputs"
+    if args.slider_only:
+        build_compare_slider_html(items, cfg, out_dir / "compare_slider.html")
+        logger.info("交互式卷帘网页已重新生成完毕！")
+        return
+
     build_compare_grid(items, cfg, out_dir / "compare_grid.png")
     build_compare_slider_html(items, cfg, out_dir / "compare_slider.html")
     build_timelapse(items, cfg, out_dir / "timelapse.mp4", out_dir / "timelapse.gif")
