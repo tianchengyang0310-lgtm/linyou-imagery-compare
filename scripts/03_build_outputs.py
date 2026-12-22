@@ -371,20 +371,43 @@ def image_to_data_uri(img: Image.Image, max_width: int = 2000, quality: int = 88
     return f"data:image/jpeg;base64,{b64}"
 
 
-def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], out_path: Path) -> None:
-    logger.info("正在生成单文件交互式卷帘对比网页（桌面端 + 移动端适配）...")
-    max_w = int(cfg["outputs"].get("slider_max_width", 2000))
-    quality = int(cfg["outputs"].get("slider_jpeg_quality", 88))
+def save_web_jpeg(img: Image.Image, dest_path: Path, max_width: int = 1800, quality: int = 84) -> None:
+    w, h = img.size
+    if w > max_width:
+        new_h = int(round(h * max_width / w))
+        img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dest_path, format="JPEG", quality=quality, optimize=True, progressive=True)
+
+
+def build_compare_slider_html(
+    items: list[dict[str, Any]],
+    cfg: dict[str, Any],
+    out_path: Path,
+    inline_base64: bool = True,
+    assets_dir: Path | None = None,
+) -> None:
+    mode_desc = "单文件离线版" if inline_base64 else "轻量按需加载在线版"
+    logger.info("正在生成交互式卷帘对比网页（%s）...", mode_desc)
+    max_w = int(cfg["outputs"].get("slider_max_width", 2000 if inline_base64 else 1800))
+    quality = int(cfg["outputs"].get("slider_jpeg_quality", 88 if inline_base64 else 84))
 
     layers = []
     for it in items:
+        if inline_base64:
+            src = image_to_data_uri(it["image"], max_width=max_w, quality=quality)
+        else:
+            assert assets_dir is not None
+            jpg_name = f"{it['stem']}.jpg"
+            save_web_jpeg(it["image"], assets_dir / jpg_name, max_width=max_w, quality=quality)
+            src = f"assets/images/{jpg_name}"
         layers.append(
             {
                 "id": it["stem"],
                 "label": it["full_label"],
                 "short": it["short_label"],
                 "attribution": it.get("attribution", ""),
-                "src": image_to_data_uri(it["image"], max_width=max_w, quality=quality),
+                "src": src,
             }
         )
 
@@ -577,6 +600,22 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
   }}
   .hint.hidden {{ opacity: 0; }}
 
+  /* Loading overlay */
+  .loading-pill {{
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    z-index: 16; padding: 8px 16px; border-radius: 999px;
+    background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(56, 189, 248, 0.45);
+    color: var(--text); font-size: 13px; display: none; align-items: center; gap: 8px;
+    pointer-events: none;
+  }}
+  .loading-pill.show {{ display: inline-flex; }}
+  .spinner {{
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.25); border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }}
+  @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+
   /* Mobile compact responsive layout */
   @media (max-width: 768px) {{
     header {{
@@ -662,6 +701,7 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
 
     <div class="attrib" id="attrib"></div>
     <div class="hint" id="hint"></div>
+    <div class="loading-pill" id="loadingPill"><span class="spinner"></span><span>正在加载影像...</span></div>
   </div>
 </div>
 
@@ -682,6 +722,7 @@ const dividerHit = document.getElementById('dividerHit');
 const zoomLabel = document.getElementById('zoomLabel');
 const attribEl = document.getElementById('attrib');
 const hint = document.getElementById('hint');
+const loadingPill = document.getElementById('loadingPill');
 
 const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 hint.textContent = isTouch ? '拖动中线对比 · 双指缩放/平移' : '拖动中线对比 · 滚轮缩放 · 拖动平移';
@@ -724,11 +765,32 @@ function populateSelects() {{
   rightSelect.value = prevR;
 }}
 
+let pendingLoads = 0;
+function setImgWithRetry(imgEl, url) {{
+  let retries = 0;
+  pendingLoads++;
+  loadingPill.classList.add('show');
+  function done() {{
+    pendingLoads = Math.max(0, pendingLoads - 1);
+    if (pendingLoads === 0) loadingPill.classList.remove('show');
+  }}
+  imgEl.onload = () => {{ imgEl.onload = null; imgEl.onerror = null; done(); }};
+  imgEl.onerror = () => {{
+    if (retries < 2 && !url.startsWith('data:')) {{
+      retries++;
+      setTimeout(() => {{ imgEl.src = url + (url.includes('?') ? '&' : '?') + 'r=' + retries; }}, 600 * retries);
+    }} else {{
+      imgEl.onload = null; imgEl.onerror = null; done();
+    }}
+  }};
+  imgEl.src = url;
+}}
+
 function updateImages() {{
   const l = LAYERS[Number(leftSelect.value)];
   const r = LAYERS[Number(rightSelect.value)];
-  leftImg.src = l.src;
-  rightImg.src = r.src;
+  setImgWithRetry(leftImg, l.src);
+  setImgWithRetry(rightImg, r.src);
   badgeLeft.textContent = '左：' + l.short;
   badgeRight.textContent = '右：' + r.short;
   const attrs = Array.from(new Set([l.attribution, r.attribution].filter(Boolean)));
@@ -1126,13 +1188,16 @@ def main() -> None:
     items = load_imagery_items(project_dir)
 
     out_dir = project_dir / "outputs"
+    web_assets = project_dir / "assets" / "images"
     if args.slider_only:
-        build_compare_slider_html(items, cfg, out_dir / "compare_slider.html")
-        logger.info("交互式卷帘网页已重新生成完毕！")
+        build_compare_slider_html(items, cfg, out_dir / "compare_slider.html", inline_base64=True)
+        build_compare_slider_html(items, cfg, project_dir / "index.html", inline_base64=False, assets_dir=web_assets)
+        logger.info("交互式卷帘网页（离线版 + 在线轻量版）已重新生成完毕！")
         return
 
     build_compare_grid(items, cfg, out_dir / "compare_grid.png")
-    build_compare_slider_html(items, cfg, out_dir / "compare_slider.html")
+    build_compare_slider_html(items, cfg, out_dir / "compare_slider.html", inline_base64=True)
+    build_compare_slider_html(items, cfg, project_dir / "index.html", inline_base64=False, assets_dir=web_assets)
     build_timelapse(items, cfg, out_dir / "timelapse.mp4", out_dir / "timelapse.gif")
     logger.info("所有对比成品已全部生成完毕！")
 
