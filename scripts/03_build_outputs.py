@@ -775,7 +775,19 @@ function endDividerDrag(e) {{
 dividerHit.addEventListener('pointerup', endDividerDrag);
 dividerHit.addEventListener('pointercancel', endDividerDrag);
 
-// Stage pan & two-finger pinch zoom
+// Block native mobile browser swipe-back / bounce scrolling inside stage
+stage.addEventListener('touchstart', (e) => {{
+  if (e.target.closest('.zoom-dock')) return;
+  e.preventDefault();
+}}, {{ passive: false }});
+stage.addEventListener('touchmove', (e) => {{
+  if (e.target.closest('.zoom-dock')) return;
+  e.preventDefault();
+}}, {{ passive: false }});
+
+// Stage: at 100% zoom, dragging anywhere slides the curtain; when zoomed in, pans map; 2 fingers pinch-zoom
+let stageDraggingCurtain = false;
+
 stage.addEventListener('pointerdown', (e) => {{
   if (dividerPointerId !== null) return;
   if (e.target.closest('.zoom-dock')) return;
@@ -788,8 +800,19 @@ stage.addEventListener('pointerdown', (e) => {{
   if (activePointers.size === 1) {{
     panLastX = e.clientX;
     panLastY = e.clientY;
-    if (scale > 1.01) stage.classList.add('panning');
+    if (scale > 1.01) {{
+      stageDraggingCurtain = false;
+      stage.classList.add('panning');
+    }} else {{
+      // At 100% zoom, single-finger drag anywhere smoothly moves the curtain
+      stageDraggingCurtain = true;
+      divider.classList.add('dragging');
+      splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - stageRect.left) / stageRect.width));
+      scheduleRender();
+    }}
   }} else if (activePointers.size === 2) {{
+    stageDraggingCurtain = false;
+    divider.classList.remove('dragging');
     stage.classList.remove('panning');
     const pts = Array.from(activePointers.values());
     pinchLastDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
@@ -804,7 +827,10 @@ stage.addEventListener('pointermove', (e) => {{
   activePointers.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
 
   if (activePointers.size === 1) {{
-    if (scale > 1.01) {{
+    if (stageDraggingCurtain) {{
+      splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - stageRect.left) / stageRect.width));
+      scheduleRender();
+    }} else if (scale > 1.01) {{
       tx += e.clientX - panLastX;
       ty += e.clientY - panLastY;
       clampPan();
@@ -835,6 +861,8 @@ function endStagePointer(e) {{
     panLastX = remaining.x;
     panLastY = remaining.y;
   }} else if (activePointers.size === 0) {{
+    stageDraggingCurtain = false;
+    divider.classList.remove('dragging');
     stage.classList.remove('panning');
   }}
 }}
