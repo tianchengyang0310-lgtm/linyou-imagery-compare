@@ -1,0 +1,188 @@
+[
+  {
+    "source": "Google Earth Historical",
+    "attribution": "Google Earth, Image © 2026 CNES / Airbus",
+    "epoch_samples": [
+      122
+    ],
+    "capture_date_basis": "GE Time Machine tile date, Exact only, 9 info samples",
+    "availability": "qa/availability-16.geojson",
+    "sources": "qa/source-16.geojson",
+    "total_tiles": 360,
+    "failed_tiles": 0,
+    "source_zoom": 16,
+    "resolution_note": "EPSG:4326 z16 sampled onto Web Mercator z15 (~3.93 m/px at center). Native sensor GSD unknown.",
+    "alignment_method": "EPSG:4326 to EPSG:3857; Wayback bicubic EXTENT + RootSIFT/RANSAC affine + smoothed local NCC offsets (sigma 120 px)",
+    "quality": {
+      "affine_src_to_reference": [
+        [
+          1.0001680695582662,
+          0.00022423054477847137,
+          -6.8107197771344845
+        ],
+        [
+          -0.0004499458253203884,
+          1.0003785176879423,
+          -5.918392099455723
+        ]
+      ],
+      "sift_inliers": 147,
+      "local_anchors": 388,
+      "all": {
+        "n": 389,
+        "rmse_px": 0.5902,
+        "p95_px": 1.0992,
+        "max_px": 1.752,
+        "ge_2px": 0
+      },
+      "valley": {
+        "n": 63,
+        "rmse_px": 0.5439,
+        "p95_px": 1.0879,
+        "max_px": 1.3615,
+        "ge_2px": 0
+      },
+      "bright_fraction_rgb_gt210": 0.000426,
+      "checkpoints": "qa/2013-12-02-check.csv",
+      "method": "Held-out checkerboard blocks, 80x80 px bandpass normalized cross-correlation >=0.45, +/-12 px search, subpixel quadratic peaks. Valley is an approximate road and river corridor drawn on the Wayback reference."
+    },
+    "file": "2013-12-02.png",
+    "capture_date": "2013-12-02",
+    "width": 2913,
+    "height": 2267,
+    "crs": "EPSG:3857",
+    "zoom": 15,
+    "roi": {
+      "name": "麟游县城及周边（大湾、九成宫镇、南坊、栗川村、峡口、S306/G342沿线）",
+      "min_lon": 107.735,
+      "max_lon": 107.86,
+      "min_lat": 34.635,
+      "max_lat": 34.715
+    },
+    "reference": "data/wayback_raw/2020-09-02.png"
+  },
+  {
+    "source": "Google Earth Historical",
+    "attribution": "Google Earth, Image © 2026 CNES / Airbus",
+    "epoch_samples": [
+      132
+    ],
+    "capture_date_basis": "GE Time Machine tile date, Exact only, 9 info samples",
+    "availability": "qa/availability-16.geojson",
+    "sources": "qa/source-16.geojson",
+    "total_tiles": 360,
+    "failed_tiles": 0,
+    "source_zoom": 16,
+    "resolution_note": "EPSG:4326 z16 sampled onto Web Mercator z15 (~3.93 m/px at center). Native sensor GSD unknown.",
+    "alignment_method": "EPSG:4326 to EPSG:3857; Wayback bicubic EXTENT + RootSIFT/RANSAC affine + smoothed local NCC offsets (sigma 120 px)",
+    "quality": {
+      "affine_src_to_reference": [
+        [
+          0.9995303702196249,
+          -2.992764701471604e-05,
+          -6.459053295024398
+        ],
+        [
+          -0.0003227970343461458,
+          0.9997902917705155,
+          -5.5683403263650435
+        ]
+      ],
+      "sift_inliers": 42,
+      "local_anchors": 200,
+      "all": {
+        "n": 205,
+        "rmse_px": 0.6333,
+        "p95_px": 1.1416,
+        "max_px": 1.7546,
+        "ge_2px": 0
+      },
+      "valley": {
+        "n": 44,
+        "rmse_px": 0.473,
+        "p95_px": 1.0185,
+        "max_px": 1.0929,
+        "ge_2px": 0
+      },
+      "bright_fraction_rgb_gt210": 0.004571,
+      "checkpoints": "qa/2015-08-06-check.csv",
+      "method": "Held-out checkerboard blocks, 80x80 px bandpass normalized cross-correlation >=0.45, +/-12 px search, subpixel quadratic peaks. Valley is an approximate road and river corridor drawn on the Wayback reference."
+    },
+    "file": "2015-08-06.png",
+    "capture_date": "2015-08-06",
+    "width": 2913,
+    "height": 2267,
+    "crs": "EPSG:3857",
+    "zoom": 15,
+    "roi": {
+      "name": "麟游县城及周边（大湾、九成宫镇、南坊、栗川村、峡口、S306/G342沿线）",
+      "min_lon": 107.735,
+      "max_lon": 107.86,
+      "min_lat": 34.635,
+      "max_lat": 34.715
+    },
+    "reference": "data/wayback_raw/2020-09-02.png"
+  },
+  {
+    "source": "Google Earth Historical",
+    "attribution": "Google Earth, Image © 2026 CNES / Airbus",
+    "epoch_samples": [
+      217
+    ],
+    "capture_date_basis": "GE Time Machine tile date, Exact only, 9 info samples",
+    "availability": "qa/availability-16.geojson",
+    "sources": "qa/source-16.geojson",
+    "total_tiles": 360,
+    "failed_tiles": 0,
+    "source_zoom": 16,
+    "resolution_note": "EPSG:4326 z16 sampled onto Web Mercator z15 (~3.93 m/px at center). Native sensor GSD unknown.",
+    "alignment_method": "EPSG:4326 to EPSG:3857; Wayback bicubic EXTENT + RootSIFT/RANSAC affine + smoothed local NCC offsets (sigma 120 px)",
+    "quality": {
+      "affine_src_to_reference": [
+        [
+          0.9998885057265694,
+          -0.00029008536256598324,
+          -5.871463796746372
+        ],
+        [
+          0.00014626189594918454,
+          1.000126398387757,
+          -7.8335653446810065
+        ]
+      ],
+      "sift_inliers": 802,
+      "local_anchors": 421,
+      "all": {
+        "n": 429,
+        "rmse_px": 0.5264,
+        "p95_px": 1.0698,
+        "max_px": 1.9945,
+        "ge_2px": 0
+      },
+      "valley": {
+        "n": 71,
+        "rmse_px": 0.5122,
+        "p95_px": 1.0855,
+        "max_px": 1.3329,
+        "ge_2px": 0
+      },
+      "bright_fraction_rgb_gt210": 0.000321,
+      "checkpoints": "qa/2018-05-03-check.csv",
+      "method": "Held-out checkerboard blocks, 80x80 px bandpass normalized cross-correlation >=0.45, +/-12 px search, subpixel quadratic peaks. Valley is an approximate road and river corridor drawn on the Wayback reference."
+    },
+    "file": "2018-05-03.png",
+    "capture_date": "2018-05-03",
+    "width": 2913,
+    "height": 2267,
+    "crs": "EPSG:3857",
+    "zoom": 15,
+    "roi": {
+      "name": "麟游县城及周边（大湾、九成宫镇、南坊、栗川村、峡口、S306/G342沿线）",
+      "min_lon": 107.735,
+      "max_lon": 107.86,
+      "min_lat": 34.635,
+      "max_lat": 34.715
+    },
+    "reference": "data/wayback_raw/2020-09-02.png"
+  }
+]

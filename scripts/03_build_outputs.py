@@ -104,17 +104,28 @@ def load_imagery_items(project_dir: Path) -> list[dict[str, Any]]:
     wayback_dir = project_dir / "data" / "wayback_raw"
     manual_dir = project_dir / "data" / "manual_gep"
 
-    # Load verified satellite capture dates from metadata.json if present
+    # Load verified satellite capture dates & attributions from metadata files if present
     meta_by_file: dict[str, dict[str, Any]] = {}
-    meta_path = wayback_dir / "metadata.json"
-    if meta_path.exists():
+    wb_meta_path = wayback_dir / "metadata.json"
+    if wb_meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = json.loads(wb_meta_path.read_text(encoding="utf-8"))
             for rec in meta.get("selected_releases", []):
                 if rec.get("file"):
-                    meta_by_file[rec["file"]] = rec
+                    meta_by_file[f"wayback/{rec['file']}"] = rec
         except Exception as exc:
             logger.warning("读取 metadata.json 失败: %s", exc)
+
+    gep_meta_path = manual_dir / "metadata_gep.json"
+    if gep_meta_path.exists():
+        try:
+            gep_list = json.loads(gep_meta_path.read_text(encoding="utf-8"))
+            if isinstance(gep_list, list):
+                for rec in gep_list:
+                    if rec.get("file"):
+                        meta_by_file[f"manual_gep/{rec['file']}"] = rec
+        except Exception as exc:
+            logger.warning("读取 metadata_gep.json 失败: %s", exc)
 
     items: list[dict[str, Any]] = []
     for source_tag, folder in [("wayback", wayback_dir), ("manual_gep", manual_dir)]:
@@ -122,12 +133,19 @@ def load_imagery_items(project_dir: Path) -> list[dict[str, Any]]:
             continue
         for p in sorted(folder.glob("*.png")) + sorted(folder.glob("*.jpg")) + sorted(folder.glob("*.jpeg")):
             sort_key, short_label = parse_date_key(p.stem)
-            full_label = f"{p.stem} ({'GEP' if source_tag == 'manual_gep' else 'Wayback'})"
-            rec = meta_by_file.get(p.name)
-            if rec and rec.get("capture_short"):
-                sort_key = rec.get("capture_sort", sort_key)
-                short_label = rec["capture_short"]
-                full_label = rec.get("capture_label", short_label)
+            full_label = f"{p.stem} ({'Google Earth' if source_tag == 'manual_gep' else 'Wayback'})"
+            attribution = "Google Earth, Image © CNES / Airbus" if source_tag == "manual_gep" else "Esri World Imagery Wayback"
+            rec = meta_by_file.get(f"{source_tag}/{p.name}")
+            if rec:
+                if rec.get("capture_short"):
+                    sort_key = rec.get("capture_sort", sort_key)
+                    short_label = rec["capture_short"]
+                    full_label = rec.get("capture_label", short_label)
+                elif rec.get("capture_date"):
+                    sort_key, short_label = parse_date_key(rec["capture_date"])
+                    full_label = f"{rec['capture_date']} (Google Earth / CNES·Airbus)"
+                if rec.get("attribution"):
+                    attribution = rec["attribution"]
             items.append(
                 {
                     "path": p,
@@ -136,6 +154,7 @@ def load_imagery_items(project_dir: Path) -> list[dict[str, Any]]:
                     "short_label": short_label,
                     "full_label": full_label,
                     "source": source_tag,
+                    "attribution": attribution,
                 }
             )
 
@@ -248,8 +267,6 @@ def build_compare_grid(items: list[dict[str, Any]], cfg: dict[str, Any], out_pat
 
             # Semi-transparent badge in top-left corner
             label_text = item["short_label"]
-            if item["source"] == "manual_gep":
-                label_text += " (GEP)"
             ax.text(
                 0.025,
                 0.96,
@@ -295,10 +312,16 @@ def build_compare_grid(items: list[dict[str, Any]], cfg: dict[str, Any], out_pat
     footer_ax.text(bar_x0, bar_y - 0.08, "0", color="#cbd5e1", fontsize=8.5, ha="center", va="top")
     footer_ax.text(bar_x0 + seg_w, bar_y - 0.08, f"{scale_km / 2:g}", color="#cbd5e1", fontsize=8.5, ha="center", va="top")
     footer_ax.text(bar_x0 + bar_len_norm, bar_y - 0.08, f"{scale_km:g} km", color="#f8fafc", fontsize=8.5, fontweight="bold", ha="center", va="top")
+    has_gep = any(it["source"] == "manual_gep" for it in items)
+    src_note = (
+        f"Esri World Imagery Wayback (z={cfg['wayback']['zoom']}) & Google Earth (Image © CNES / Airbus)"
+        if has_gep
+        else f"Esri World Imagery Wayback (z={cfg['wayback']['zoom']})"
+    )
     footer_ax.text(
         bar_x0 + bar_len_norm + 0.02,
         bar_y + bar_h / 2.0,
-        f"单幅东西宽 ≈ {roi_width_km:.2f} km  |  数据源：Esri World Imagery Wayback (z={cfg['wayback']['zoom']})",
+        f"单幅东西宽 ≈ {roi_width_km:.2f} km  |  数据源：{src_note}",
         color="#94a3b8",
         fontsize=8.5,
         va="center",
@@ -360,6 +383,7 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
                 "id": it["stem"],
                 "label": it["full_label"],
                 "short": it["short_label"],
+                "attribution": it.get("attribution", ""),
                 "src": image_to_data_uri(it["image"], max_width=max_w, quality=quality),
             }
         )
@@ -530,9 +554,20 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
     font-size: 12px; color: var(--accent); font-weight: 600;
   }}
 
+  /* Attribution badge (bottom-left) */
+  .attrib {{
+    position: absolute; left: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    z-index: 12; max-width: 52%;
+    padding: 4px 9px; border-radius: 6px;
+    background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--muted); font-size: 11px; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    pointer-events: none;
+  }}
+
   /* Bottom hint */
   .hint {{
-    position: absolute; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: 50%;
+    position: absolute; bottom: calc(50px + env(safe-area-inset-bottom, 0px)); left: 50%;
     transform: translateX(-50%);
     padding: 5px 12px; border-radius: 999px;
     background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255, 255, 255, 0.14);
@@ -565,9 +600,13 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
     }}
     .zoom-dock button {{ min-width: 30px; height: 30px; padding: 0 6px; font-size: 13px; }}
     .zoom-badge {{ min-width: 40px; font-size: 11px; }}
+    .attrib {{
+      left: 8px; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      max-width: calc(100% - 175px); font-size: 10px; padding: 3px 7px;
+    }}
     .hint {{
-      left: 10px; transform: none;
-      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      left: 50%; transform: translateX(-50%);
+      bottom: calc(52px + env(safe-area-inset-bottom, 0px));
       font-size: 11px; padding: 4px 10px;
     }}
   }}
@@ -621,6 +660,7 @@ def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], 
       <button id="resetBtn" title="重置视图" aria-label="重置视图">重置</button>
     </div>
 
+    <div class="attrib" id="attrib"></div>
     <div class="hint" id="hint"></div>
   </div>
 </div>
@@ -640,6 +680,7 @@ const viewport = document.getElementById('viewport');
 const divider = document.getElementById('divider');
 const dividerHit = document.getElementById('dividerHit');
 const zoomLabel = document.getElementById('zoomLabel');
+const attribEl = document.getElementById('attrib');
 const hint = document.getElementById('hint');
 
 const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -690,6 +731,8 @@ function updateImages() {{
   rightImg.src = r.src;
   badgeLeft.textContent = '左：' + l.short;
   badgeRight.textContent = '右：' + r.short;
+  const attrs = Array.from(new Set([l.attribution, r.attribution].filter(Boolean)));
+  attribEl.textContent = attrs.length ? '影像来源：' + attrs.join(' | ') : '';
 }}
 
 function renderNow() {{

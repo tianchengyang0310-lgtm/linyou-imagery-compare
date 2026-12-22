@@ -5,7 +5,8 @@ __pycache__/
 
 # Large generated media & raw tiles (reproducible via scripts)
 data/wayback_raw/*.png
-data/manual_gep/*
+data/manual_gep/*.png
+data/manual_gep/qa/
 outputs/compare_grid.png
 outputs/timelapse.mp4
 outputs/timelapse.gif
