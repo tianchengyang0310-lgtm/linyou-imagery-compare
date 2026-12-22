@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""
+步骤三：多模态对比成品生成
+读取 data/wayback_raw/ 与 data/manual_gep/ 中的历史影像，生成：
+  1. outputs/compare_grid.png     (300 DPI 高清网格对比图，含年份角标、比例尺、指北针)
+  2. outputs/compare_slider.html  (单文件交互式卷帘对比网页，支持任意两期切换、缩放和平移)
+  3. outputs/timelapse.mp4        (1080p/2K 平滑交叉淡入淡出对比视频)
+  4. outputs/timelapse.gif        (轻量化对比动图)
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import logging
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import imageio.v2 as imageio
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+from matplotlib.patches import FancyBboxPatch, Polygon as MplPolygon, Rectangle
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("build_outputs")
+
+
+# ---------------------------------------------------------------------------
+# Font helpers (CJK-safe on macOS / Linux / Windows)
+# ---------------------------------------------------------------------------
+def configure_matplotlib_font() -> str:
+    preferred = [
+        "PingFang SC",
+        "Hiragino Sans GB",
+        "Heiti TC",
+        "STHeiti",
+        "Arial Unicode MS",
+        "Noto Sans CJK SC",
+        "Microsoft YaHei",
+        "SimHei",
+        "DejaVu Sans",
+    ]
+    available = {f.name for f in font_manager.fontManager.ttflist}
+    for name in preferred:
+        if name in available:
+            plt.rcParams["font.sans-serif"] = [name, "DejaVu Sans"]
+            plt.rcParams["axes.unicode_minus"] = False
+            return name
+    plt.rcParams["axes.unicode_minus"] = False
+    return "DejaVu Sans"
+
+
+def load_pil_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+# ---------------------------------------------------------------------------
+# Load & Sort Imagery
+# ---------------------------------------------------------------------------
+def parse_date_key(stem: str) -> tuple[str, str]:
+    """
+    Returns (sort_key, display_label).
+    '2014-02-20' -> ('2014-02-20', '2014-02')
+    '2005'       -> ('2005-06-15', '2005')
+    """
+    m_full = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", stem)
+    if m_full:
+        return stem, f"{m_full.group(1)}-{m_full.group(2)}"
+    m_ym = re.match(r"^(\d{4})-(\d{2})$", stem)
+    if m_ym:
+        return f"{stem}-15", stem
+    m_y = re.match(r"^(\d{4})$", stem)
+    if m_y:
+        return f"{stem}-06-15", stem
+    return stem, stem
+
+
+def load_imagery_items(project_dir: Path) -> list[dict[str, Any]]:
+    wayback_dir = project_dir / "data" / "wayback_raw"
+    manual_dir = project_dir / "data" / "manual_gep"
+
+    items: list[dict[str, Any]] = []
+    for source_tag, folder in [("wayback", wayback_dir), ("manual_gep", manual_dir)]:
+        if not folder.exists():
+            continue
+        for p in sorted(folder.glob("*.png")) + sorted(folder.glob("*.jpg")) + sorted(folder.glob("*.jpeg")):
+            sort_key, short_label = parse_date_key(p.stem)
+            items.append(
+                {
+                    "path": p,
+                    "stem": p.stem,
+                    "sort_key": sort_key,
+                    "short_label": short_label,
+                    "full_label": p.stem,
+                    "source": source_tag,
+                }
+            )
+
+    items.sort(key=lambda x: x["sort_key"])
+    if not items:
+        raise RuntimeError("未在 data/wayback_raw/ 或 data/manual_gep/ 中找到任何影像文件，请先运行 01_fetch_wayback.py。")
+
+    # Determine canonical target size from first wayback image (or first image)
+    ref_item = next((it for it in items if it["source"] == "wayback"), items[0])
+    with Image.open(ref_item["path"]) as ref_img:
+        ref_size = ref_img.size
+
+    for it in items:
+        with Image.open(it["path"]) as im:
+            rgb = im.convert("RGB")
+            if rgb.size != ref_size:
+                logger.info("将 %s 从 %s 缩放至基准尺寸 %s", it["path"].name, rgb.size, ref_size)
+                rgb = rgb.resize(ref_size, Image.Resampling.LANCZOS)
+            it["image"] = rgb
+
+    logger.info("共加载 %d 期影像（基准尺寸 %d×%d）: %s", len(items), ref_size[0], ref_size[1], [i["full_label"] for i in items])
+    return items
+
+
+# ---------------------------------------------------------------------------
+# 1. Compare Grid (300 DPI PNG)
+# ---------------------------------------------------------------------------
+def choose_grid_shape(n: int) -> tuple[int, int]:
+    if n <= 2:
+        return 1, n
+    if n <= 4:
+        return 2, 2
+    if n <= 6:
+        return 2, 3
+    if n <= 8:
+        return 2, 4
+    if n <= 9:
+        return 3, 3
+    cols = 4
+    rows = math.ceil(n / cols)
+    return rows, cols
+
+
+def build_compare_grid(items: list[dict[str, Any]], cfg: dict[str, Any], out_path: Path) -> None:
+    font_used = configure_matplotlib_font()
+    logger.info("正在生成高清网格对比图（字体: %s, DPI: %d）...", font_used, cfg["outputs"]["grid_dpi"])
+
+    roi = cfg["roi"]
+    center_lat = (float(roi["min_lat"]) + float(roi["max_lat"])) / 2.0
+    roi_width_km = (float(roi["max_lon"]) - float(roi["min_lon"])) * 111.320 * math.cos(math.radians(center_lat))
+
+    n = len(items)
+    rows, cols = choose_grid_shape(n)
+    img_w, img_h = items[0]["image"].size
+    aspect = img_w / img_h
+
+    panel_w_in = 4.6
+    panel_h_in = panel_w_in / aspect
+    fig_w = cols * panel_w_in + 0.8
+    fig_h = rows * panel_h_in + 1.55  # space for header & footer
+
+    fig = plt.figure(figsize=(fig_w, fig_h), facecolor="#0f172a")
+    gs = fig.add_gridspec(
+        rows,
+        cols,
+        left=0.025,
+        right=0.975,
+        top=1.0 - (0.72 / fig_h),
+        bottom=0.72 / fig_h,
+        wspace=0.04,
+        hspace=0.06,
+    )
+
+    # Title
+    date_span = f"{items[0]['short_label']} — {items[-1]['short_label']}"
+    fig.text(
+        0.025,
+        1.0 - (0.30 / fig_h),
+        f"{cfg.get('project_name', '陕西省宝鸡市麟游县历史高清遥感影像对比')}  ({date_span})",
+        color="#f8fafc",
+        fontsize=16,
+        fontweight="bold",
+        va="center",
+        ha="left",
+    )
+    fig.text(
+        0.025,
+        1.0 - (0.55 / fig_h),
+        f"研究区：{roi.get('name', '')}  |  WGS84: {roi['min_lon']:.3f}°E–{roi['max_lon']:.3f}°E, {roi['min_lat']:.3f}°N–{roi['max_lat']:.3f}°N",
+        color="#94a3b8",
+        fontsize=9.5,
+        va="center",
+        ha="left",
+    )
+
+    for idx in range(rows * cols):
+        r, c = divmod(idx, cols)
+        ax = fig.add_subplot(gs[r, c])
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_edgecolor("#334155")
+            spine.set_linewidth(0.9)
+
+        if idx < n:
+            item = items[idx]
+            ax.imshow(np.asarray(item["image"]))
+            ax.set_xlim(0, img_w)
+            ax.set_ylim(img_h, 0)
+
+            # Semi-transparent badge in top-left corner
+            label_text = item["short_label"]
+            if item["source"] == "manual_gep":
+                label_text += " (GEP)"
+            ax.text(
+                0.025,
+                0.96,
+                label_text,
+                transform=ax.transAxes,
+                fontsize=11.5,
+                fontweight="bold",
+                color="#ffffff",
+                va="top",
+                ha="left",
+                bbox=dict(
+                    boxstyle="round,pad=0.32,rounding_size=0.18",
+                    facecolor=(0.05, 0.09, 0.16, 0.78),
+                    edgecolor=(1.0, 1.0, 1.0, 0.25),
+                    linewidth=0.8,
+                ),
+            )
+        else:
+            ax.set_facecolor("#0f172a")
+            for spine in ax.spines.values():
+                spine.set_visible(False)
+
+    # Footer axis for scale bar + north arrow + attribution
+    footer_ax = fig.add_axes([0.025, 0.012, 0.95, 0.56 / fig_h])
+    footer_ax.set_xlim(0, 1)
+    footer_ax.set_ylim(0, 1)
+    footer_ax.axis("off")
+
+    # Compute real scale bar proportional to one subplot's width in figure coordinates
+    subplot_width_norm = (1.0 - 0.04 * (cols - 1) / cols) / cols
+    # Choose a nice round scale bar length in km (e.g., 2 km or 3 km)
+    nice_km_options = [0.5, 1, 2, 3, 5, 10]
+    scale_km = min(nice_km_options, key=lambda k: abs(k / roi_width_km - 0.28))
+    bar_len_norm = (scale_km / roi_width_km) * subplot_width_norm
+
+    bar_x0 = 0.005
+    bar_y = 0.42
+    bar_h = 0.14
+    # Alternating black/white segments (2 segments)
+    seg_w = bar_len_norm / 2.0
+    footer_ax.add_patch(Rectangle((bar_x0, bar_y), seg_w, bar_h, facecolor="#f8fafc", edgecolor="#e2e8f0", linewidth=0.9))
+    footer_ax.add_patch(Rectangle((bar_x0 + seg_w, bar_y), seg_w, bar_h, facecolor="#334155", edgecolor="#e2e8f0", linewidth=0.9))
+    footer_ax.text(bar_x0, bar_y - 0.08, "0", color="#cbd5e1", fontsize=8.5, ha="center", va="top")
+    footer_ax.text(bar_x0 + seg_w, bar_y - 0.08, f"{scale_km / 2:g}", color="#cbd5e1", fontsize=8.5, ha="center", va="top")
+    footer_ax.text(bar_x0 + bar_len_norm, bar_y - 0.08, f"{scale_km:g} km", color="#f8fafc", fontsize=8.5, fontweight="bold", ha="center", va="top")
+    footer_ax.text(
+        bar_x0 + bar_len_norm + 0.02,
+        bar_y + bar_h / 2.0,
+        f"单幅东西宽 ≈ {roi_width_km:.2f} km  |  数据源：Esri World Imagery Wayback (z={cfg['wayback']['zoom']})",
+        color="#94a3b8",
+        fontsize=8.5,
+        va="center",
+        ha="left",
+    )
+
+    # North Arrow on the right side of footer
+    nx_c = 0.975
+    ny_b = 0.16
+    ny_t = 0.72
+    half_w = 0.0085
+    left_tri = MplPolygon(
+        [[nx_c, ny_t], [nx_c - half_w, ny_b], [nx_c, ny_b + 0.14]],
+        closed=True,
+        facecolor="#f8fafc",
+        edgecolor="#f8fafc",
+        linewidth=0.7,
+    )
+    right_tri = MplPolygon(
+        [[nx_c, ny_t], [nx_c + half_w, ny_b], [nx_c, ny_b + 0.14]],
+        closed=True,
+        facecolor="#475569",
+        edgecolor="#f8fafc",
+        linewidth=0.7,
+    )
+    footer_ax.add_patch(left_tri)
+    footer_ax.add_patch(right_tri)
+    footer_ax.text(nx_c, ny_t + 0.06, "N", color="#f8fafc", fontsize=10, fontweight="bold", ha="center", va="bottom")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=int(cfg["outputs"]["grid_dpi"]), facecolor=fig.get_facecolor())
+    plt.close(fig)
+    logger.info("已生成 %s (%.2f MB)", out_path, out_path.stat().st_size / 1e6)
+
+
+# ---------------------------------------------------------------------------
+# 2. Interactive Split-Screen Slider HTML
+# ---------------------------------------------------------------------------
+def image_to_data_uri(img: Image.Image, max_width: int = 2000, quality: int = 88) -> str:
+    w, h = img.size
+    if w > max_width:
+        new_h = int(round(h * max_width / w))
+        img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def build_compare_slider_html(items: list[dict[str, Any]], cfg: dict[str, Any], out_path: Path) -> None:
+    logger.info("正在生成单文件交互式卷帘对比网页...")
+    max_w = int(cfg["outputs"].get("slider_max_width", 2000))
+    quality = int(cfg["outputs"].get("slider_jpeg_quality", 88))
+
+    layers = []
+    for it in items:
+        layers.append(
+            {
+                "id": it["full_label"],
+                "label": f"{it['full_label']} ({'GEP' if it['source'] == 'manual_gep' else 'Wayback'})",
+                "short": it["short_label"],
+                "src": image_to_data_uri(it["image"], max_width=max_w, quality=quality),
+            }
+        )
+
+    roi = cfg["roi"]
+    title = cfg.get("project_name", "陕西省宝鸡市麟游县历史高清遥感影像对比")
+    subtitle = f"{roi.get('name', '')} | WGS84: {roi['min_lon']}°E–{roi['max_lon']}°E, {roi['min_lat']}°N–{roi['max_lat']}°N"
+    layers_json = json.dumps(layers, ensure_ascii=False)
+
+    html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title} — 交互式卷帘对比</title>
+<style>
+  :root {{
+    --bg: #0b1120;
+    --panel: #111827;
+    --border: #1f2937;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+  }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  }}
+  .app {{ display: flex; flex-direction: column; width: 100%; height: 100%; }}
+  header {{
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 10px 18px;
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    z-index: 20;
+  }}
+  .title-box h1 {{ font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }}
+  .title-box p {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
+  .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }}
+  .ctrl-group {{ display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }}
+  select, button {{
+    background: #1e293b; color: var(--text); border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+    outline: none; transition: border-color 0.15s, background 0.15s;
+  }}
+  select:hover, button:hover {{ border-color: var(--accent); background: #26354d; }}
+  .zoom-badge {{
+    min-width: 52px; text-align: center; font-variant-numeric: tabular-nums;
+    font-size: 12px; color: var(--accent); font-weight: 600;
+  }}
+  .stage-wrap {{
+    position: relative; flex: 1; overflow: hidden; user-select: none;
+    background: radial-gradient(circle at center, #111827 0%, #070b14 100%);
+    cursor: grab;
+  }}
+  .stage-wrap.panning {{ cursor: grabbing; }}
+  .viewport {{
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    transform-origin: 0 0; will-change: transform;
+  }}
+  .img-layer {{
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }}
+  .img-layer img {{
+    display: block; width: 100%; height: 100%; object-fit: contain;
+  }}
+  #leftLayer {{ clip-path: inset(0 50% 0 0); }}
+  .divider {{
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 0 10px rgba(0, 0, 0, 0.75);
+    z-index: 10; cursor: ew-resize;
+  }}
+  .divider-hit {{
+    position: absolute; top: 0; bottom: 0; left: -14px; width: 30px;
+    cursor: ew-resize;
+  }}
+  .handle {{
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 40px; height: 40px; border-radius: 50%;
+    background: rgba(15, 23, 42, 0.88); border: 2px solid #ffffff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 16px; font-weight: 700; pointer-events: none;
+  }}
+  .corner-badge {{
+    position: absolute; top: 14px; z-index: 12;
+    padding: 6px 12px; border-radius: 8px;
+    background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    font-size: 14px; font-weight: 700; letter-spacing: 0.4px; pointer-events: none;
+  }}
+  #badgeLeft {{ left: 16px; }}
+  #badgeRight {{ right: 16px; }}
+  .hint {{
+    position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    padding: 5px 14px; border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--muted); font-size: 12px; pointer-events: none; z-index: 12;
+  }}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="title-box">
+      <h1>{title}</h1>
+      <p>{subtitle}</p>
+    </div>
+    <div class="controls">
+      <div class="ctrl-group">
+        <label for="leftSelect">左侧年份</label>
+        <select id="leftSelect"></select>
+      </div>
+      <div class="ctrl-group">
+        <label for="rightSelect">右侧年份</label>
+        <select id="rightSelect"></select>
+      </div>
+      <button id="swapBtn" title="交换左右年份">⇄ 交换</button>
+      <button id="zoomOutBtn" title="缩小">－</button>
+      <span class="zoom-badge" id="zoomLabel">100%</span>
+      <button id="zoomInBtn" title="放大">＋</button>
+      <button id="resetBtn" title="重置视图">重置视图</button>
+    </div>
+  </header>
+
+  <div class="stage-wrap" id="stage">
+    <div class="viewport" id="viewport">
+      <div class="img-layer" id="rightLayer"><img id="rightImg" alt="Right imagery" /></div>
+      <div class="img-layer" id="leftLayer"><img id="leftImg" alt="Left imagery" /></div>
+    </div>
+    <div class="divider" id="divider">
+      <div class="divider-hit" id="dividerHit"></div>
+      <div class="handle">◂▸</div>
+    </div>
+    <div class="corner-badge" id="badgeLeft"></div>
+    <div class="corner-badge" id="badgeRight"></div>
+    <div class="hint">拖动中线卷帘对比 · 鼠标滚轮缩放 · 按住画面拖动平移</div>
+  </div>
+</div>
+
+<script>
+const LAYERS = {layers_json};
+
+const leftSelect = document.getElementById('leftSelect');
+const rightSelect = document.getElementById('rightSelect');
+const leftImg = document.getElementById('leftImg');
+const rightImg = document.getElementById('rightImg');
+const leftLayer = document.getElementById('leftLayer');
+const badgeLeft = document.getElementById('badgeLeft');
+const badgeRight = document.getElementById('badgeRight');
+const stage = document.getElementById('stage');
+const viewport = document.getElementById('viewport');
+const divider = document.getElementById('divider');
+const dividerHit = document.getElementById('dividerHit');
+const zoomLabel = document.getElementById('zoomLabel');
+
+let splitRatio = 0.5; // 0..1 relative to stage width
+let scale = 1.0;
+let tx = 0;
+let ty = 0;
+let draggingDivider = false;
+let panning = false;
+let panStartX = 0;
+let panStartY = 0;
+
+LAYERS.forEach((layer, idx) => {{
+  leftSelect.add(new Option(layer.label, idx));
+  rightSelect.add(new Option(layer.label, idx));
+}});
+leftSelect.value = 0;
+rightSelect.value = LAYERS.length - 1;
+
+function updateImages() {{
+  const l = LAYERS[Number(leftSelect.value)];
+  const r = LAYERS[Number(rightSelect.value)];
+  leftImg.src = l.src;
+  rightImg.src = r.src;
+  badgeLeft.textContent = '左：' + l.short;
+  badgeRight.textContent = '右：' + r.short;
+}}
+
+function applyTransform() {{
+  viewport.style.transform = `translate(${{tx}}px, ${{ty}}px) scale(${{scale}})`;
+  zoomLabel.textContent = Math.round(scale * 100) + '%';
+
+  // Convert screen split X into viewport-local percentage for clip-path
+  const rect = stage.getBoundingClientRect();
+  const splitScreenX = splitRatio * rect.width;
+  divider.style.left = (splitRatio * 100) + '%';
+
+  const localX = (splitScreenX - tx) / scale;
+  const clipRightPct = Math.max(0, Math.min(100, (1 - localX / rect.width) * 100));
+  leftLayer.style.clipPath = `inset(0 ${{clipRightPct}}% 0 0)`;
+}}
+
+function resetView() {{
+  scale = 1.0;
+  tx = 0;
+  ty = 0;
+  splitRatio = 0.5;
+  applyTransform();
+}}
+
+function zoomAt(factor, clientX, clientY) {{
+  const rect = stage.getBoundingClientRect();
+  const mx = clientX - rect.left;
+  const my = clientY - rect.top;
+  const newScale = Math.max(1.0, Math.min(12.0, scale * factor));
+  const actualFactor = newScale / scale;
+  tx = mx - (mx - tx) * actualFactor;
+  ty = my - (my - ty) * actualFactor;
+  scale = newScale;
+  if (scale <= 1.001) {{
+    scale = 1.0; tx = 0; ty = 0;
+  }}
+  applyTransform();
+}}
+
+leftSelect.addEventListener('change', updateImages);
+rightSelect.addEventListener('change', updateImages);
+document.getElementById('swapBtn').addEventListener('click', () => {{
+  const tmp = leftSelect.value;
+  leftSelect.value = rightSelect.value;
+  rightSelect.value = tmp;
+  updateImages();
+}});
+document.getElementById('zoomInBtn').addEventListener('click', () => {{
+  const rect = stage.getBoundingClientRect();
+  zoomAt(1.35, rect.left + rect.width / 2, rect.top + rect.height / 2);
+}});
+document.getElementById('zoomOutBtn').addEventListener('click', () => {{
+  const rect = stage.getBoundingClientRect();
+  zoomAt(1 / 1.35, rect.left + rect.width / 2, rect.top + rect.height / 2);
+}});
+document.getElementById('resetBtn').addEventListener('click', resetView);
+
+dividerHit.addEventListener('pointerdown', (e) => {{
+  draggingDivider = true;
+  e.stopPropagation();
+  dividerHit.setPointerCapture(e.pointerId);
+}});
+dividerHit.addEventListener('pointermove', (e) => {{
+  if (!draggingDivider) return;
+  const rect = stage.getBoundingClientRect();
+  splitRatio = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
+  applyTransform();
+}});
+dividerHit.addEventListener('pointerup', () => {{ draggingDivider = false; }});
+
+stage.addEventListener('pointerdown', (e) => {{
+  if (draggingDivider) return;
+  panning = true;
+  panStartX = e.clientX - tx;
+  panStartY = e.clientY - ty;
+  stage.classList.add('panning');
+  stage.setPointerCapture(e.pointerId);
+}});
+stage.addEventListener('pointermove', (e) => {{
+  if (!panning) return;
+  tx = e.clientX - panStartX;
+  ty = e.clientY - panStartY;
+  applyTransform();
+}});
+stage.addEventListener('pointerup', () => {{
+  panning = false;
+  stage.classList.remove('panning');
+}});
+
+stage.addEventListener('wheel', (e) => {{
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+  zoomAt(factor, e.clientX, e.clientY);
+}}, {{ passive: false }});
+
+window.addEventListener('resize', applyTransform);
+
+updateImages();
+applyTransform();
+</script>
+</body>
+</html>
+"""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html, encoding="utf-8")
+    logger.info("已生成 %s (%.2f MB)", out_path, out_path.stat().st_size / 1e6)
+
+
+# ---------------------------------------------------------------------------
+# 3. Timelapse MP4 & GIF with Crossfade + Timeline Progress Bar
+# ---------------------------------------------------------------------------
+def draw_frame_overlay(
+    frame_rgb: np.ndarray,
+    label: str,
+    progress: float,
+    all_labels: list[str],
+    title_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    tick_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> np.ndarray:
+    h, w, _ = frame_rgb.shape
+    base = Image.fromarray(frame_rgb).convert("RGBA")
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # Top-left large date badge
+    pad_x = max(14, int(w * 0.015))
+    pad_y = max(8, int(h * 0.012))
+    margin = max(18, int(w * 0.02))
+    bbox = draw.textbbox((0, 0), label, font=title_font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    box_coords = [margin, margin, margin + tw + 2 * pad_x, margin + th + 2 * pad_y]
+    draw.rounded_rectangle(box_coords, radius=max(8, int(w * 0.008)), fill=(10, 18, 32, 200), outline=(255, 255, 255, 90), width=2)
+    draw.text((margin + pad_x, margin + pad_y - bbox[1]), label, font=title_font, fill=(255, 255, 255, 255))
+
+    # Bottom translucent timeline bar
+    bar_bg_h = max(44, int(h * 0.075))
+    draw.rectangle([0, h - bar_bg_h, w, h], fill=(10, 18, 32, 185))
+
+    track_margin = max(36, int(w * 0.04))
+    track_y = h - int(bar_bg_h * 0.62)
+    track_h = max(5, int(h * 0.006))
+    track_w = w - 2 * track_margin
+
+    # Track background
+    draw.rounded_rectangle(
+        [track_margin, track_y, track_margin + track_w, track_y + track_h],
+        radius=track_h // 2,
+        fill=(148, 163, 184, 90),
+    )
+    # Active progress fill
+    fill_w = max(track_h, int(round(track_w * max(0.0, min(1.0, progress)))))
+    draw.rounded_rectangle(
+        [track_margin, track_y, track_margin + fill_w, track_y + track_h],
+        radius=track_h // 2,
+        fill=(56, 189, 248, 245),
+    )
+
+    # Year ticks along timeline
+    n = len(all_labels)
+    dot_r = max(4, int(h * 0.0055))
+    for i, lbl in enumerate(all_labels):
+        frac = i / max(1, n - 1)
+        cx = int(round(track_margin + frac * track_w))
+        cy = track_y + track_h // 2
+        active = progress + 1e-6 >= frac
+        fill_c = (56, 189, 248, 255) if active else (203, 213, 225, 170)
+        draw.ellipse([cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r], fill=fill_c, outline=(15, 23, 42, 220), width=1)
+        tb = draw.textbbox((0, 0), lbl, font=tick_font)
+        ltw = tb[2] - tb[0]
+        draw.text((cx - ltw // 2, cy + dot_r + 3), lbl, font=tick_font, fill=(241, 245, 249, 235) if active else (148, 163, 184, 210))
+
+    composed = Image.alpha_composite(base, overlay).convert("RGB")
+    return np.asarray(composed)
+
+
+def render_timelapse_frames(
+    items: list[dict[str, Any]],
+    target_w: int,
+    fps: int,
+    hold_sec: float,
+    fade_sec: float,
+) -> list[np.ndarray]:
+    orig_w, orig_h = items[0]["image"].size
+    # Ensure even width & height for H.264 yuv420p
+    w = target_w - (target_w % 2)
+    h = int(round(orig_h * w / orig_w))
+    h = h - (h % 2)
+
+    resized_arrays = [
+        np.asarray(it["image"].resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+        for it in items
+    ]
+    labels = [it["short_label"] for it in items]
+
+    title_font = load_pil_font(size=max(22, int(w * 0.032)), bold=True)
+    tick_font = load_pil_font(size=max(11, int(w * 0.011)), bold=False)
+
+    hold_frames = max(1, int(round(hold_sec * fps)))
+    fade_frames = max(1, int(round(fade_sec * fps)))
+    n = len(items)
+
+    frames: list[np.ndarray] = []
+    for i in range(n):
+        base_prog = i / max(1, n - 1)
+        # Hold phase
+        for _ in range(hold_frames):
+            frame_u8 = np.clip(resized_arrays[i], 0, 255).astype(np.uint8)
+            frames.append(draw_frame_overlay(frame_u8, labels[i], base_prog, labels, title_font, tick_font))
+
+        # Crossfade to next image
+        if i < n - 1:
+            next_prog = (i + 1) / max(1, n - 1)
+            for f in range(1, fade_frames + 1):
+                alpha = f / (fade_frames + 1)
+                blended = (1.0 - alpha) * resized_arrays[i] + alpha * resized_arrays[i + 1]
+                frame_u8 = np.clip(blended, 0, 255).astype(np.uint8)
+                cur_label = labels[i] if alpha < 0.5 else labels[i + 1]
+                cur_prog = base_prog + alpha * (next_prog - base_prog)
+                frames.append(draw_frame_overlay(frame_u8, cur_label, cur_prog, labels, title_font, tick_font))
+
+    return frames
+
+
+def build_timelapse(items: list[dict[str, Any]], cfg: dict[str, Any], mp4_path: Path, gif_path: Path) -> None:
+    out_cfg = cfg["outputs"]
+    hold_sec = float(out_cfg.get("hold_seconds", 1.5))
+    fade_sec = float(out_cfg.get("fade_seconds", 0.5))
+
+    # MP4
+    mp4_w = int(out_cfg.get("video_width", 1920))
+    mp4_fps = int(out_cfg.get("video_fps", 24))
+    logger.info("正在渲染 MP4 视频 (%dpx 宽, %d fps)...", mp4_w, mp4_fps)
+    mp4_frames = render_timelapse_frames(items, target_w=mp4_w, fps=mp4_fps, hold_sec=hold_sec, fade_sec=fade_sec)
+    mp4_path.parent.mkdir(parents=True, exist_ok=True)
+    with imageio.get_writer(
+        mp4_path,
+        fps=mp4_fps,
+        codec="libx264",
+        quality=8,
+        pixelformat="yuv420p",
+        macro_block_size=1,
+    ) as writer:
+        for fr in mp4_frames:
+            writer.append_data(fr)
+    logger.info("已生成 %s (%.2f MB, 共 %d 帧)", mp4_path, mp4_path.stat().st_size / 1e6, len(mp4_frames))
+
+    # GIF
+    gif_w = int(out_cfg.get("gif_width", 800))
+    gif_fps = int(out_cfg.get("gif_fps", 12))
+    logger.info("正在渲染 GIF 动图 (%dpx 宽, %d fps)...", gif_w, gif_fps)
+    gif_frames = render_timelapse_frames(items, target_w=gif_w, fps=gif_fps, hold_sec=hold_sec, fade_sec=fade_sec)
+    pil_frames = [Image.fromarray(fr).quantize(colors=256, method=Image.Quantize.MEDIANCUT) for fr in gif_frames]
+    duration_ms = int(round(1000 / gif_fps))
+    pil_frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=pil_frames[1:],
+        duration=duration_ms,
+        loop=0,
+        optimize=True,
+    )
+    logger.info("已生成 %s (%.2f MB, 共 %d 帧)", gif_path, gif_path.stat().st_size / 1e6, len(gif_frames))
+
+
+def main() -> None:
+    project_dir = Path(__file__).resolve().parent.parent
+    cfg = json.loads((project_dir / "config.json").read_text(encoding="utf-8"))
+    items = load_imagery_items(project_dir)
+
+    out_dir = project_dir / "outputs"
+    build_compare_grid(items, cfg, out_dir / "compare_grid.png")
+    build_compare_slider_html(items, cfg, out_dir / "compare_slider.html")
+    build_timelapse(items, cfg, out_dir / "timelapse.mp4", out_dir / "timelapse.gif")
+    logger.info("所有对比成品已全部生成完毕！")
+
+
+if __name__ == "__main__":
+    main()

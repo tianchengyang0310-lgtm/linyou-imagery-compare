@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Large generated media & raw tiles (reproducible via scripts)
+data/wayback_raw/*.png
+data/manual_gep/*
+outputs/compare_grid.png
+outputs/timelapse.mp4
+outputs/timelapse.gif
+outputs/compare_slider.html

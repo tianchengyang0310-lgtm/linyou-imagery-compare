@@ -1,0 +1,31 @@
+{
+  "project_name": "陕西省宝鸡市麟游县历史高清遥感影像对比",
+  "roi": {
+    "name": "麟游县城及周边（大湾、九成宫镇、南坊、栗川村、峡口、S306/G342沿线）",
+    "min_lon": 107.735,
+    "max_lon": 107.860,
+    "min_lat": 34.635,
+    "max_lat": 34.715
+  },
+  "wayback": {
+    "config_url": "https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json",
+    "zoom": 15,
+    "max_workers": 8,
+    "retry_times": 4,
+    "timeout_sec": 20,
+    "min_dates": 6,
+    "max_dates": 8,
+    "preferred_month": 7
+  },
+  "outputs": {
+    "grid_dpi": 300,
+    "slider_max_width": 2000,
+    "slider_jpeg_quality": 88,
+    "video_width": 1920,
+    "video_fps": 24,
+    "hold_seconds": 1.5,
+    "fade_seconds": 0.5,
+    "gif_width": 800,
+    "gif_fps": 12
+  }
+}
